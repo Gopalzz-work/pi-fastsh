@@ -5,7 +5,7 @@ import { runner } from "./process.ts";
 import { createRunner } from "./worker.ts";
 import { registerSessions } from "./sessions.ts";
 
-const raw = Type.Optional(Type.Boolean({ description: "Skip Fastsh log/diff previews; Pi's normal output limits still apply." }));
+const raw = Type.Optional(Type.Boolean({ description: "Skip Fastsh output previews; Pi's normal output limits still apply." }));
 
 // Fastsh closes the Windows job (including the browser daemon) after each
 // executable. Route direct browser calls through Pi's normal Bash instead.
@@ -64,7 +64,7 @@ export default function fastsh(pi: ExtensionAPI) {
   pi.registerTool({
     ...bash,
     parameters: Type.Object({ ...bash.parameters.properties, raw }),
-    description: `${bash.description} Fastsh previews large build logs and diffs with a full-output path.${sessions ? " For live I/O use bash_session." : ""}`,
+    description: `${bash.description} Fastsh groups numbered search hits by file and file lists by directory, and counts repeated log lines. Previews link to full output.${sessions ? " For live I/O use bash_session." : ""}`,
     async execute(call, args, signal, update, ctx) {
       if (useBrowserShell(args.command)) {
         const local = createLocalBashOperations({ shellPath: pi.getSettings().shellPath });

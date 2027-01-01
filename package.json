@@ -1,6 +1,6 @@
 {
   "name": "pi-fastsh",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Native Fastsh commands, parallel batches and persistent Bash/ConPTY sessions for Pi on Windows.",
   "repository": "github:Gopalzz-work/pi-fastsh",
@@ -20,6 +20,7 @@
     "build": "bun native/build.mjs",
     "typecheck": "tsc -p .",
     "test": "node test.mjs",
+    "test:compact": "rustc --edition=2021 --test native/compact_tests.rs -o native/compact-tests.exe && ./native/compact-tests.exe",
     "test:cli": "node test.mjs --cli"
   },
   "dependencies": {

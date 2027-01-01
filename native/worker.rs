@@ -8,6 +8,8 @@
 //! `native/build.mjs`, then check this module against the new run and batch APIs.
 //! Stop active workers. From the extension directory, run `bun native/build.mjs`
 //! and `node test.mjs`. See `README.md` for prerequisites and CLI fallback tests.
+#[path = "compact.rs"]
+mod compact;
 use super::{
     apply_cli_fetch_digest, metrics, output, resolve_cli_effective_cwd_from, resolve_cli_root,
     shell,
@@ -125,12 +127,22 @@ fn preview_kind(cmd: &str, out: &shell::RunOutput) -> Option<PreviewKind> {
 fn preview(cmd: &str, out: &shell::RunOutput, budget: Option<usize>) -> Option<String> {
     let budget = budget?.clamp(2048, 32768);
     let len = out.stdout.len() + out.stderr.len();
-    if len <= budget.min(4096)
+    if len < 1024
         || len > 8 * 1024 * 1024
         || out.raw_stdout_bytes.is_some()
         || out.timed_out
         || out.source_ref.is_some()
     {
+        return None;
+    }
+    if std::env::var("PI_FASTSH_COMPACT").as_deref() != Ok("legacy") {
+        return reversible_preview(cmd, out, budget);
+    }
+    legacy_preview(cmd, out, budget, len)
+}
+
+fn legacy_preview(cmd: &str, out: &shell::RunOutput, budget: usize, len: usize) -> Option<String> {
+    if len <= budget.min(4096) {
         return None;
     }
     let diff = matches!(preview_kind(cmd, out)?, PreviewKind::Patch);
@@ -182,6 +194,40 @@ fn preview(cmd: &str, out: &shell::RunOutput, budget: Option<usize>) -> Option<S
         }
         .render(budget, CutMode::HeadTail),
     )
+}
+
+fn reversible_preview(cmd: &str, out: &shell::RunOutput, budget: usize) -> Option<String> {
+    if out.exit_code != 0 {
+        return None;
+    }
+    let kind = match compact::command(cmd) {
+        Some(kind) if out.stderr.is_empty() => kind,
+        None if !cmd.contains(['|', '&', '>', '<', '$', '`'])
+            && matches!(preview_kind(cmd, out), Some(PreviewKind::Log))
+            && !structured(&out.stdout)
+            && !structured(&out.stderr) =>
+        {
+            compact::Kind::Log
+        }
+        _ => return None,
+    };
+    let raw = format!("{}{}", out.stdout, out.stderr);
+    let mut body = compact::fold(kind, &raw, budget)?;
+    // Pi's normal line limit still applies. Don't turn a clipped preview into
+    // the only visible version of a match or a diagnostic.
+    if body.lines().count() >= 2000 {
+        return None;
+    }
+    let path = output::save_overflow_file(&raw).ok()?;
+    body.push_str(&format!(
+        "\n[Fastsh preview. Full output: {}]",
+        path.display()
+    ));
+    if body.len() > budget || body.len() + compact::minimum_saving(raw.len()) > raw.len() {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    Some(body)
 }
 
 fn measure(raw_bytes: usize, sent_bytes: usize, spilled: bool) -> FormattedOutput {

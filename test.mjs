@@ -1,9 +1,10 @@
 // Offline integration test: node test.mjs. No model requests, MCP or saved session.
 import assert from 'node:assert/strict';
+import { checkPreviews } from './preview-tests.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const scratch = mkdtempSync(join(tmpdir(), 'pi-fastsh-test-'));
@@ -17,7 +18,8 @@ if (process.argv.includes('--cli')) process.env.PI_FASTSH_WORKER = '0';
 process.env.PI_CODING_AGENT_DIR = join(scratch, 'agent');
 const { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } =
   await import('@earendil-works/pi-coding-agent');
-const cwd = fileURLToPath(new URL('.', import.meta.url));
+const packageArg = process.argv.indexOf('--package');
+const cwd = packageArg < 0 ? fileURLToPath(new URL('.', import.meta.url)) : resolve(process.argv[packageArg + 1]);
 const settingsManager = SettingsManager.inMemory({ defaultTools: ['+codemode'] });
 const resourceLoader = new DefaultResourceLoader({
   cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
@@ -109,7 +111,7 @@ try {
     assert.equal(event.effective_raw_b, Buffer.byteLength(direct.structuredContent.output));
     assert.equal(event.sent_b, Buffer.byteLength(text));
     assert.ok(event.spilled && event.sent_b < 1000);
-    const cli = fileURLToPath(new URL('native/fastsh.exe', import.meta.url));
+    const cli = join(cwd, 'native', 'fastsh.exe');
     const stats = JSON.parse(execFileSync(cli, ['stats', '--json'], { encoding: 'utf8' }));
     assert.equal(stats.totals.bytes_saved, event.effective_raw_b - event.sent_b);
     console.log(`Measured build: ${event.effective_raw_b} B -> ${event.sent_b} B; dashboard saved ${stats.totals.bytes_saved} B`);
@@ -138,7 +140,13 @@ try {
       assert.ok(exact.content[0].text.length >= 28000, exact.content[0].text.slice(0, 200));
       assert.equal(events().at(-1).spilled, false);
     }
-    const diff = await call('bash', { command: `git diff --no-index "${dir}/empty.txt" "${dir}/log.txt"` });
+    const patch = `git diff --no-index "${dir}/empty.txt" "${dir}/log.txt"`;
+    const exactDiff = await call('bash', { command: patch });
+    assert.equal(exactDiff.structuredContent.exit_code, 1);
+    assert.ok(exactDiff.content[0].text.includes(exactDiff.structuredContent.output));
+    assert.equal(events().at(-1).spilled, false);
+    process.env.PI_FASTSH_COMPACT = 'legacy';
+    const diff = await call('bash', { command: patch });
     assert.equal(diff.structuredContent.exit_code, 1);
     assert.ok(diff.content[0].text.length < 17000);
     assert.match(diff.content[0].text, /Full output: .*\][\s\S]*Command exited with code 1/);
@@ -148,6 +156,8 @@ try {
     assert.ok(Buffer.byteLength(capped.content[0].text) < 4200);
     assert.match(capped.content[0].text, /Full output:/);
     delete process.env.PI_FASTSH_PREVIEW_BYTES;
+    delete process.env.PI_FASTSH_COMPACT;
+    await checkPreviews(call, code, scratch, build, events, cwd);
     for (const data of ['ok\n', JSON.stringify(Array(3000).fill('item'), null, 2), 'name,id\n' + 'row,1\n'.repeat(4000)]) {
       fixture('build.ts', `process.stdout.write(${JSON.stringify(data)})`);
       const result = await call('bash', { command: build });
@@ -227,14 +237,21 @@ try {
   const sizeCommand = 'test -t 0 && test -t 1 && stty size';
   const initial = await send({ input: sizeCommand, keys: ['Enter'], wait_for: '24 80\npi$' });
   assert.match(initial.output, /\n24 80\npi\$/);
-  // Recall before resizing: a resize acknowledgment can race readline's redraw
-  // and the console can interpret an immediate Up as literal [A.
+  // Check history recall while the console is stable.
   const recalled = await send({ keys: ['Up'], wait_for: `24 80\npi$ ${sizeCommand}` });
   assert.ok(recalled.output.endsWith(`pi$ ${sizeCommand}`), recalled.output);
-  const resized = await pty({ action: 'resize', id: term.id, cols: 93, rows: 26 });
+  const rerun = await send({ keys: ['Enter'], wait_for: '24 80\npi$' });
+  assert.equal(rerun.timed_out, false, rerun.output);
+  // Exercise resize in a separate application. Verify the size the child sees,
+  // without racing keystrokes against readline's asynchronous console redraw.
+  const probeSize = await pty({ action: 'start', pty: true, cols: 80, rows: 24,
+    command: 'stty size; while [ "$(stty size)" = "24 80" ]; do sleep 0.05; done; stty size', wait_for: '24 80' });
+  assert.match(probeSize.output, /24 80/);
+  const resized = await pty({ action: 'resize', id: probeSize.id, cols: 93, rows: 26 });
   assert.deepEqual([resized.cols, resized.rows], [93, 26]);
-  const rerun = await send({ keys: ['Enter'], wait_for: '26 93\npi$' });
-  assert.match(rerun.output, /\n26 93\npi\$/);
+  const measured = await pty({ action: 'read', id: probeSize.id, wait_for: '@exit' });
+  assert.equal(measured.exit_code, 0, measured.output);
+  assert.match(measured.output, /26 93/);
   const running = await send({ input: 'echo START; sleep 15\n', wait_for: '\nSTART' });
   assert.match(running.output, /\nSTART/);
   const interrupted = await send({ keys: ['Ctrl+C'], wait_for: 'pi$' });

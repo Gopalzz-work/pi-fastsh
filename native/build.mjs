@@ -1,5 +1,6 @@
 // Run with Bun from anywhere. Build only inside this package.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'bun';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -9,7 +10,7 @@ const source = join(root, 'worker-v2.0.3');
 const stage = join(root, 'pi-worker-build');
 const commit = 'ba28789c3605d7087f6aaf9346797e0a97bb319f';
 function run(cwd, cmd, env = process.env, capture = false) {
-  const result = Bun.spawnSync({ cmd, cwd, env, stderr: 'inherit', stdout: capture ? 'pipe' : 'inherit' });
+  const result = spawnSync({ cmd, cwd, env, stderr: 'inherit', stdout: capture ? 'pipe' : 'inherit' });
   if (!result.success) throw new Error(`${cmd[0]} failed (${result.exitCode})`);
   return result.stdout?.toString().trim();
 }
@@ -36,25 +37,42 @@ const rustflags = [
   `--remap-path-prefix=${homedir()}=/home/builder`,
   `--remap-path-prefix=${stage}=/src/fastsh`,
 ].join('\x1f');
-function build(exe) {
-  run(stage, ['cargo', 'build', '--locked', '--release', '-j', '6'], {
-    ...process.env, CARGO_TARGET_DIR: join(stage, 'target'), CARGO_ENCODED_RUSTFLAGS: rustflags,
-    CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16',
-    CARGO_PROFILE_RELEASE_OPT_LEVEL: '2',
-  });
-  copyFileSync(join(stage, 'target/release/fastsh.exe'), join(import.meta.dir, exe));
-}
-build('fastsh.exe');
-// Fastsh is a binary crate. Reuse its internal shell modules and CLI helpers,
-// swapping only the entry point in the generated build directory.
+// Separate Cargo targets: swapping main.rs in place can reuse the previous
+// worker as the CLI when a restored source file has an older timestamp.
+const manifest = join(stage, 'Cargo.toml');
+writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('[package]', '[package]\nautobins = false') + `
+[[bin]]
+name = "fastsh"
+path = "src/stock.rs"
+
+[[bin]]
+name = "fastsh-worker-v2"
+path = "src/worker_main.rs"
+`);
 const main = join(stage, 'src/main.rs');
 const original = readFileSync(main, 'utf8');
 const signature = 'fn main() -> anyhow::Result<()> {';
 if (original.split(signature).length !== 2) throw new Error('Unexpected Fastsh entry point');
-writeFileSync(main, original.replace(signature, `mod pi_worker;
+copyFileSync(main, join(stage, 'src/stock.rs'));
+writeFileSync(join(stage, 'src/worker_main.rs'), original.replace(signature, `mod pi_worker;
 fn main() -> anyhow::Result<()> { pi_worker::serve() }
 #[allow(dead_code)]
 fn original_cli() -> anyhow::Result<()> {`));
 copyFileSync(join(import.meta.dir, 'worker.rs'), join(stage, 'src/pi_worker.rs'));
-build('fastsh-worker-v2.exe');
+copyFileSync(join(import.meta.dir, 'compact.rs'), join(stage, 'src/compact.rs'));
+run(stage, ['cargo', 'build', '--bins', '--locked', '--release', '-j', '6'], {
+  ...process.env, CARGO_TARGET_DIR: join(stage, 'target'), CARGO_ENCODED_RUSTFLAGS: rustflags,
+  CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16',
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '2',
+});
+const release = join(stage, 'target/release');
+if (run(release, [join(release, 'fastsh.exe'), '--version'], process.env, true) !== 'fastsh 2.0.3') {
+  throw new Error('Fastsh CLI verification failed');
+}
+for (const exe of ['fastsh.exe', 'fastsh-worker-v2.exe']) {
+  copyFileSync(join(release, exe), join(import.meta.dir, exe));
+}
+// The worker may have linked first. Mark it as paired with this CLI.
+const now = new Date();
+utimesSync(join(import.meta.dir, 'fastsh-worker-v2.exe'), now, now);
 console.log('Built fastsh-worker-v2.exe from Fastsh', commit);

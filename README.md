@@ -77,9 +77,11 @@ In the Fastsh dashboard select **Pi** or **All**, not **Terminal**. The worker r
 
 When the native worker is active, direct `bash` and `bash_batch` calls use selective previews by default:
 
-- Fastsh folds repeated lines, passing tests and progress in recognized successful build, test and install logs. Large patches get a head/tail preview. Normal file reads, searches, unrecognized commands, failed builds and detected machine-readable formats bypass the filter. Detection is heuristic; use `raw: true` for exact text. Pi's existing limits still apply.
+- Starting in v0.2.0, the default uses reversible formatting. Plain numbered searches (`rg -n`, `grep -n`, `git grep -n`) show a `[file] path` header followed by each `line:match`. File lists (`rg --files`, `git ls-files`) put consecutive names under a `[dir] prefix/` header with two spaces of indentation. The order of records never changes.
+- In recognized successful build, test and install logs, `[repeated N more times]` means the preceding line occurs N **additional** times, including its line ending. Different progress lines, test names, warnings and errors are not summarized away.
+- Ordinary file reads, Git patches, failed commands, unsupported formats and detected structured logs pass through. The worker does not cut a preview to fit. Pi's own truncation limits still apply to the original output. Use `raw: true` to skip Fastsh previews for one call.
 - Each preview includes a **Full output** path to the original combined streams. Fastsh stores these files under `%TEMP%` and periodically prunes them (six hours / 256 files). Backups can contain sensitive output; skip previews for sensitive commands. If saving fails, the extension keeps the normal result.
-- The default per-command preview budget is 16 KiB. Smaller logs above 4 KiB can be folded when that saves space. Outputs over 8 MiB bypass preview processing. Set `PI_FASTSH_PREVIEW_BYTES` to 2048–32768 or `PI_FASTSH_COMPACT=0` to disable previews globally before starting Pi. Metrics and previews are independent.
+- Each command must produce 1 KiB–8 MiB. A reversible preview must save at least 128 bytes **and** 10% after its backup notice. The default preview budget is 16 KiB (`PI_FASTSH_PREVIEW_BYTES=2048` to `32768`). Before starting Pi, set `PI_FASTSH_COMPACT=0` to disable previews, or `PI_FASTSH_COMPACT=legacy` for v0.1.0 behavior, including lossy head/tail patches and build summaries. Metrics and previews are independent.
 - Previews change only model-facing text. Codemode receives Pi's original structured output, not a summary; nested calls, `!` / `!!`, and live `bash_session` shells do not request previews. Live shells are not worker calls and do not contribute to Fastsh metrics.
 
 ## Native worker
@@ -99,11 +101,12 @@ For development, install Node.js 22.19+ and PowerShell 7 (`pwsh`) in addition to
 
 ```powershell
 bun run typecheck
+bun run test:compact
 bun run test
 bun run test:cli
 ```
 
-The offline integration tests load the package through the Pi SDK, isolate metrics and preview files in a temporary directory, and exercise both persistent and one-shot command execution. They don't send model requests.
+The offline integration tests load the package through the Pi SDK, isolate metrics and preview files in a temporary directory, and exercise both persistent and one-shot command execution. The codec tests expand 300 generated previews byte for byte. The worker tests compare raw, legacy and default output sizes on project commands and synthetic fixtures separately. These checks measure output fidelity and bytes, **not** model accuracy, token costs or task success. They don't send model requests.
 
 ## Persistent shells
 
