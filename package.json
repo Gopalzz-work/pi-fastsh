@@ -1,0 +1,38 @@
+{
+  "name": "pi-fastsh",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Native Fastsh commands, parallel batches and persistent Bash/ConPTY sessions for Pi on Windows.",
+  "repository": "github:Gopalzz-work/pi-fastsh",
+  "keywords": [
+    "pi-package",
+    "fastsh",
+    "windows"
+  ],
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "messages": "read-only"
+  },
+  "scripts": {
+    "build": "bun native/build.mjs",
+    "typecheck": "tsc -p .",
+    "test": "node test.mjs",
+    "test:cli": "node test.mjs --cli"
+  },
+  "dependencies": {
+    "@xterm/headless": "6.0.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@types/node": "22.19.19",
+    "typebox": "1.3.27",
+    "typescript": "5.9.3"
+  }
+}
