@@ -1,5 +1,6 @@
 // Run with Bun from anywhere. Build only inside this package.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const project = resolve(import.meta.dir, '..');
@@ -28,9 +29,16 @@ mkdirSync(stage, { recursive: true });
 for (const file of ['Cargo.toml', 'Cargo.lock', '.cargo', 'src', 'assets', 'build.rs', 'LICENSE', 'README.md', 'rust-toolchain.toml']) {
   cpSync(join(source, file), join(stage, file), { recursive: true });
 }
+// Avoid publishing absolute paths from panic messages. Encoded flags support
+// spaces in Windows paths and replace upstream's target-specific rustflags.
+const rustflags = [
+  '-C', 'target-feature=+crt-static',
+  `--remap-path-prefix=${homedir()}=/home/builder`,
+  `--remap-path-prefix=${stage}=/src/fastsh`,
+].join('\x1f');
 function build(exe) {
   run(stage, ['cargo', 'build', '--locked', '--release', '-j', '6'], {
-    ...process.env, CARGO_TARGET_DIR: join(stage, 'target'),
+    ...process.env, CARGO_TARGET_DIR: join(stage, 'target'), CARGO_ENCODED_RUSTFLAGS: rustflags,
     CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16',
     CARGO_PROFILE_RELEASE_OPT_LEVEL: '2',
   });

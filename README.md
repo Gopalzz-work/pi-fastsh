@@ -6,6 +6,22 @@ Run [Fastsh](https://github.com/qwinkletee/fastsh) in Pi on Windows without an M
 
 Tested with Pi 1.12.0 on Windows x64. Use Git Bash for persistent shells. If you already have a copy in `~/.pi/agent/extensions/fastsh`, move it outside the extensions directory before enabling this package. Don't load both copies at once.
 
+### Prebuilt Windows x64 (recommended)
+
+Download [pi-fastsh-windows-x64.zip](https://github.com/Gopalzz-work/pi-fastsh/releases/latest/download/pi-fastsh-windows-x64.zip) and [SHA256SUMS.txt](https://github.com/Gopalzz-work/pi-fastsh/releases/latest/download/SHA256SUMS.txt) from the [latest release](https://github.com/Gopalzz-work/pi-fastsh/releases/latest). Choose the named ZIP, not GitHub's **Source code** archive. The ZIP includes the Fastsh CLI, worker, both session launchers, and `@xterm/headless`. No compiler, package manager, or separate Fastsh installation is required.
+
+From the download directory in PowerShell:
+
+```powershell
+$zip = 'pi-fastsh-windows-x64.zip'
+$expected = ((Get-Content .\SHA256SUMS.txt -Raw) -split '\s+')[0]
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'ZIP checksum mismatch' }
+Expand-Archive $zip -DestinationPath "$HOME\pi-fastsh"
+pi install "$HOME\pi-fastsh"
+```
+
+For Pi-Bolt, replace `pi` with `pi-bolt`. Keep the extracted folder in place and restart Pi or run `/reload`. The executables are unsigned. To upgrade, close Pi, replace the extracted folder with a freshly verified copy at the same path, and restart. To uninstall, run `pi remove "$HOME\pi-fastsh"` before deleting the folder.
+
 ### Full extension from source
 
 Install [Bun](https://bun.sh/), Git, MinGW-w64 GCC (`gcc` on PATH), Rust via rustup with the MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. In PowerShell:
